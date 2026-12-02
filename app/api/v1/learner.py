@@ -9,9 +9,7 @@ from app.models.learner import LearnerProfile, LearningPreference
 from app.models.user import User
 from app.schemas.learner import (
     LearnerBundleResponse,
-    LearnerProfileInput,
     LearnerProfileResponse,
-    LearningPreferenceInput,
     LearningPreferenceResponse,
     OnboardingInput,
     OnboardingStatusResponse,
