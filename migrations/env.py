@@ -10,6 +10,7 @@ from app.models import (  # noqa: F401
     AIDailyUsage,
     AIMessage,
     ContentDraft,
+    DocumentAsset,
     DSAProblem,
     DSASubmission,
     LearnerProfile,

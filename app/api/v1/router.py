@@ -1,6 +1,17 @@
 from fastapi import APIRouter
 
-from app.api.v1 import admin, ai, auth, catalog, dsa, health, learner, roadmaps, users
+from app.api.v1 import (
+    admin,
+    ai,
+    auth,
+    catalog,
+    documents,
+    dsa,
+    health,
+    learner,
+    roadmaps,
+    users,
+)
 
 api_router = APIRouter()
 api_router.include_router(health.router)
@@ -11,4 +22,5 @@ api_router.include_router(ai.router)
 api_router.include_router(catalog.router)
 api_router.include_router(dsa.router)
 api_router.include_router(roadmaps.router)
+api_router.include_router(documents.router)
 api_router.include_router(admin.router)

@@ -12,164 +12,35 @@ pool:
   vmImage: 'ubuntu-latest'
 
 variables:
-  pythonVersion: '3.12'
-  imageRepository: 'learnova-api'
-  dockerfilePath: '$(Build.SourcesDirectory)/Dockerfile'
-  tag: '$(Build.BuildId)'
-  # Configure these in Azure DevOps Variable Group "learnova-shared" or Pipeline Variables:
-  # - azureSubscription: Azure Resource Manager service connection name
-  # - acrServiceConnection: Docker Registry (ACR) service connection name
-  # - containerRegistry: e.g. learnovaacr.azurecr.io
-  # - azureResourceGroup: e.g. rg-learnova
-  # - stagingContainerAppName: e.g. learnova-api-staging
-  # - prodContainerAppName: e.g. learnova-api-prod
-  # - stagingDatabaseUrl / prodDatabaseUrl (secret variables for Alembic migrations)
+  - group: learnova-backend-shared
+  - name: pythonVersion
+    value: '3.12'
+  - name: imageName
+    value: 'learnova-api'
+  - name: imageTag
+    value: '$(Build.SourceVersion)'
+  # Expected variables in Azure DevOps Variable Group "learnova-backend-shared":
+  # - AWS_REGION (e.g. ap-south-1)
+  # - AWS_ECR_REGISTRY (e.g. 123456789012.dkr.ecr.ap-south-1.amazonaws.com)
+  # - AWS_DEPLOY_ROLE_ARN (optional, for OIDC federation) OR secret AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
+  # - EC2_HOST (Elastic IP or DNS of EC2 host)
+  # - EC2_SSH_USER (restricted deploy user, e.g. deploy)
+  # - EC2_APP_DIR (e.g. /opt/learnova/app-learn-nova-service)
+  # - Secure File "learnova-ec2-deploy-key" (ED25519 private key)
 
 stages:
-  - stage: CI
-    displayName: 'CI - Lint, Migrate Dry-Run & Test'
-    jobs:
-      - job: TestAndLint
-        displayName: 'Python Ruff, Alembic & Pytest'
-        steps:
-          - task: UsePythonVersion@0
-            displayName: 'Use Python $(pythonVersion)'
-            inputs:
-              versionSpec: '$(pythonVersion)'
+  - template: pipelines/ci.yml
+    parameters:
+      pythonVersion: $(pythonVersion)
+      imageName: $(imageName)
+      imageTag: $(imageTag)
 
-          - script: |
-              python -m pip install --upgrade pip
-              pip install -e ".[dev]"
-            displayName: 'Install dependencies'
+  - template: pipelines/deploy-staging.yml
+    parameters:
+      imageName: $(imageName)
+      imageTag: $(imageTag)
 
-          - script: |
-              ruff check --select F,I app tests
-            displayName: 'Run Ruff static checks'
-
-          - script: |
-              DATABASE_URL="sqlite:///./ci_migration_check.db" alembic upgrade head
-              rm -f ci_migration_check.db
-            displayName: 'Verify Alembic migrations'
-
-          - script: |
-              pytest --junitxml=junit/test-results.xml
-            displayName: 'Run Pytest suite'
-
-          - task: PublishTestResults@2
-            condition: succeededOrFailed()
-            displayName: 'Publish Pytest results'
-            inputs:
-              testResultsFormat: 'JUnit'
-              testResultsFiles: 'junit/test-results.xml'
-              testRunTitle: 'Learnova API Pytest'
-
-  - stage: BuildAndPush
-    displayName: 'Build & Push Docker Image to ACR'
-    dependsOn: CI
-    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
-    jobs:
-      - job: DockerBuildPush
-        displayName: 'Build and push learnova-api image'
-        steps:
-          - task: Docker@2
-            displayName: 'Build and push to Azure Container Registry'
-            inputs:
-              command: 'buildAndPush'
-              repository: '$(imageRepository)'
-              dockerfile: '$(dockerfilePath)'
-              containerRegistry: '$(acrServiceConnection)'
-              tags: |
-                $(tag)
-                latest
-
-  - stage: DeployStaging
-    displayName: 'Deploy to Azure Staging'
-    dependsOn: BuildAndPush
-    condition: succeeded()
-    jobs:
-      - deployment: DeployAPIStaging
-        displayName: 'Update Staging Container App'
-        environment: 'learnova-staging'
-        strategy:
-          runOnce:
-            deploy:
-              steps:
-                - checkout: self
-
-                - task: UsePythonVersion@0
-                  inputs:
-                    versionSpec: '$(pythonVersion)'
-                  condition: ne(variables['stagingDatabaseUrl'], '')
-
-                - script: |
-                    pip install --upgrade pip
-                    pip install .
-                    DATABASE_URL="$(stagingDatabaseUrl)" alembic upgrade head
-                  displayName: 'Run Staging Alembic migrations'
-                  condition: ne(variables['stagingDatabaseUrl'], '')
-
-                - task: AzureCLI@2
-                  displayName: 'Deploy API image to Azure Container Apps (Staging)'
-                  inputs:
-                    azureSubscription: '$(azureSubscription)'
-                    scriptType: 'bash'
-                    scriptLocation: 'inlineScript'
-                    inlineScript: |
-                      set -euo pipefail
-                      az containerapp update \
-                        --name "$(stagingContainerAppName)" \
-                        --resource-group "$(azureResourceGroup)" \
-                        --image "$(containerRegistry)/$(imageRepository):$(tag)"
-
-                      FQDN=$(az containerapp show \
-                        --name "$(stagingContainerAppName)" \
-                        --resource-group "$(azureResourceGroup)" \
-                        --query "properties.configuration.ingress.fqdn" -o tsv)
-
-                      curl -fsS --retry 6 --retry-delay 5 "https://${FQDN}/health"
-
-  - stage: DeployProduction
-    displayName: 'Deploy to Azure Production'
-    dependsOn: DeployStaging
-    condition: succeeded()
-    jobs:
-      - deployment: DeployAPIProd
-        displayName: 'Update Production Container App'
-        environment: 'learnova-production'
-        strategy:
-          runOnce:
-            deploy:
-              steps:
-                - checkout: self
-
-                - task: UsePythonVersion@0
-                  inputs:
-                    versionSpec: '$(pythonVersion)'
-                  condition: ne(variables['prodDatabaseUrl'], '')
-
-                - script: |
-                    pip install --upgrade pip
-                    pip install .
-                    DATABASE_URL="$(prodDatabaseUrl)" alembic upgrade head
-                  displayName: 'Run Production Alembic migrations'
-                  condition: ne(variables['prodDatabaseUrl'], '')
-
-                - task: AzureCLI@2
-                  displayName: 'Deploy API image to Azure Container Apps (Production)'
-                  inputs:
-                    azureSubscription: '$(azureSubscription)'
-                    scriptType: 'bash'
-                    scriptLocation: 'inlineScript'
-                    inlineScript: |
-                      set -euo pipefail
-                      az containerapp update \
-                        --name "$(prodContainerAppName)" \
-                        --resource-group "$(azureResourceGroup)" \
-                        --image "$(containerRegistry)/$(imageRepository):$(tag)"
-
-                      FQDN=$(az containerapp show \
-                        --name "$(prodContainerAppName)" \
-                        --resource-group "$(azureResourceGroup)" \
-                        --query "properties.configuration.ingress.fqdn" -o tsv)
-
-                      curl -fsS --retry 6 --retry-delay 5 "https://${FQDN}/health"
+  - template: pipelines/deploy-production.yml
+    parameters:
+      imageName: $(imageName)
+      imageTag: $(imageTag)

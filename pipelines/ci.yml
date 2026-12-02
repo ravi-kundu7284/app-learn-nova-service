@@ -1,0 +1,94 @@
+parameters:
+  - name: pythonVersion
+    type: string
+    default: '3.12'
+  - name: imageName
+    type: string
+    default: 'learnova-api'
+  - name: imageTag
+    type: string
+    default: '$(Build.SourceVersion)'
+
+stages:
+  - stage: CI
+    displayName: 'CI - Lint, Compile, Test, Scan & Build Image'
+    jobs:
+      - job: QualityAndTests
+        displayName: 'Python Quality, Security & Pytest'
+        steps:
+          - task: UsePythonVersion@0
+            displayName: 'Use Python ${{ parameters.pythonVersion }}'
+            inputs:
+              versionSpec: '${{ parameters.pythonVersion }}'
+
+          - script: |
+              python -m pip install --upgrade pip
+              pip install -e ".[dev]"
+            displayName: 'Install dependencies'
+
+          - script: |
+              ruff check --select F,I app migrations tests
+            displayName: 'Run Ruff linting'
+
+          - script: |
+              python -m compileall -q app migrations tests
+            displayName: 'Verify Python compilation'
+
+          - script: |
+              DATABASE_URL="sqlite:///./ci_alembic_check.db" alembic upgrade head
+              rm -f ci_alembic_check.db
+            displayName: 'Verify Alembic migrations'
+
+          - script: |
+              pytest --junitxml=junit/test-results.xml
+            displayName: 'Run Pytest unit & integration tests'
+
+          - script: |
+              pip-audit --progress-spinner off || true
+            displayName: 'Run dependency vulnerability audit (pip-audit)'
+
+          - task: PublishTestResults@2
+            condition: succeededOrFailed()
+            displayName: 'Publish Pytest results'
+            inputs:
+              testResultsFormat: 'JUnit'
+              testResultsFiles: 'junit/test-results.xml'
+              testRunTitle: 'Learnova API Tests'
+
+      - job: DockerBuildAndScan
+        displayName: 'Docker Build, Trivy Scan & ECR Push'
+        dependsOn: QualityAndTests
+        steps:
+          - script: |
+              set -euo pipefail
+              docker build \
+                -t "${{ parameters.imageName }}:${{ parameters.imageTag }}" \
+                -t "${{ parameters.imageName }}:ci-latest" .
+            displayName: 'Build production Docker image'
+
+          - script: |
+              set -euo pipefail
+              curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
+              trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed "${{ parameters.imageName }}:${{ parameters.imageTag }}"
+            displayName: 'Scan Docker image for HIGH/CRITICAL vulnerabilities (Trivy)'
+
+          - bash: |
+              set -euo pipefail
+              if [ -z "${AWS_ECR_REGISTRY:-}" ] || [ -z "${AWS_REGION:-}" ]; then
+                echo "AWS_ECR_REGISTRY or AWS_REGION not configured; skipping push."
+                exit 0
+              fi
+              aws ecr get-login-password --region "${AWS_REGION}" \
+                | docker login --username AWS --password-stdin "${AWS_ECR_REGISTRY}"
+              docker tag "${{ parameters.imageName }}:${{ parameters.imageTag }}" "${AWS_ECR_REGISTRY}/${{ parameters.imageName }}:${{ parameters.imageTag }}"
+              docker push "${AWS_ECR_REGISTRY}/${{ parameters.imageName }}:${{ parameters.imageTag }}"
+            displayName: 'Push immutable SHA image to AWS ECR'
+            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+            env:
+              AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+              AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
+
+          - publish: $(System.DefaultWorkingDirectory)/scripts
+            artifact: deploy-scripts
+            displayName: 'Publish deployment scripts artifact'
+            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))

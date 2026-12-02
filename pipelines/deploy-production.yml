@@ -1,0 +1,42 @@
+parameters:
+  - name: imageName
+    type: string
+    default: 'learnova-api'
+  - name: imageTag
+    type: string
+    default: '$(Build.SourceVersion)'
+
+stages:
+  - stage: DeployProduction
+    displayName: 'CD - Deploy to Production (api.learnova.in)'
+    dependsOn: DeployStaging
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - deployment: DeployEC2Production
+        displayName: 'Deploy Production Container on EC2 (Approval Required)'
+        environment: 'learnova-production'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: DownloadSecureFile@1
+                  name: ec2DeployKey
+                  displayName: 'Download EC2 SSH deploy key'
+                  inputs:
+                    secureFile: 'learnova-ec2-deploy-key'
+
+                - bash: |
+                    set -euo pipefail
+                    chmod 600 "$(ec2DeployKey.secureFilePath)"
+                    mkdir -p ~/.ssh
+                    ssh-keyscan -H "$(EC2_HOST)" >> ~/.ssh/known_hosts
+
+                    IMAGE_REF="${AWS_ECR_REGISTRY}/${{ parameters.imageName }}:${{ parameters.imageTag }}"
+                    ssh -i "$(ec2DeployKey.secureFilePath)" "$(EC2_SSH_USER)@$(EC2_HOST)" \
+                      "set -euo pipefail; \
+                       cd $(EC2_APP_DIR); \
+                       git pull --ff-only origin main; \
+                       aws ecr get-login-password --region ${AWS_REGION} | docker login --username AWS --password-stdin ${AWS_ECR_REGISTRY}; \
+                       ./scripts/deploy.sh production '${IMAGE_REF}'; \
+                       ./scripts/health-check.sh production 'https://api.learnova.in'"
+                  displayName: 'Deploy production image, migrate DB & verify HTTPS health'

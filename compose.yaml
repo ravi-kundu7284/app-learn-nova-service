@@ -1,0 +1,59 @@
+services:
+  db:
+    image: postgres:16.6-alpine
+    container_name: learnova-postgres-dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-learnova_dev}
+      POSTGRES_USER: ${POSTGRES_USER:-learnova_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-learnova_dev_password}
+    ports:
+      # Localhost-only binding for local development tools; never public
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - learnova_dev_pgdata:/var/lib/postgresql/data
+    networks:
+      - learnova_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-learnova_dev} -d ${POSTGRES_DB:-learnova_dev}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: learnova-api-dev
+    restart: unless-stopped
+    env_file:
+      - .env.development
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - learnova_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  learnova_dev_pgdata:
+
+networks:
+  learnova_net:
+    driver: bridge

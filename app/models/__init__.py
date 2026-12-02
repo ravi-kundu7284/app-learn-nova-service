@@ -1,3 +1,4 @@
+from app.models.document import DocumentAsset
 from app.models.learner import LearnerProfile, LearningPreference
 from app.models.learning import (
     AIConversation,
@@ -37,4 +38,5 @@ __all__ = [
     "SkillMastery",
     "StudyActivityLog",
     "ContentDraft",
+    "DocumentAsset",
 ]

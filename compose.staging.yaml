@@ -1,0 +1,63 @@
+services:
+  db-staging:
+    image: postgres:16.6-alpine
+    container_name: learnova-postgres-staging
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB must be set}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+    # No public port 5432 exposed
+    volumes:
+      - learnova_staging_pgdata:/var/lib/postgresql/data
+    networks:
+      - learnova_staging_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  api-staging:
+    image: ${LEARNOVA_IMAGE:?LEARNOVA_IMAGE must be set}
+    container_name: learnova-api-staging
+    restart: unless-stopped
+    env_file:
+      - .env.staging
+    ports:
+      # Bound strictly to host loopback; Nginx terminates TLS and proxies here
+      - "127.0.0.1:8001:8000"
+    depends_on:
+      db-staging:
+        condition: service_healthy
+    networks:
+      - learnova_staging_net
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=3).read()"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+volumes:
+  learnova_staging_pgdata:
+    name: learnova_staging_pgdata
+
+networks:
+  learnova_staging_net:
+    driver: bridge
+    internal: false
