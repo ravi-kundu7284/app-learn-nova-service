@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -60,7 +60,7 @@ def save_onboarding(
     for key, value in payload.preferences.model_dump().items():
         setattr(preferences, key, value)
 
-    profile.onboarding_completed_at = datetime.now(timezone.utc)
+    profile.onboarding_completed_at = datetime.now(UTC)
     db.commit()
     db.refresh(profile)
     db.refresh(preferences)

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -434,7 +434,7 @@ def update_language_version(
         lv.approval_status = payload.approval_status
         if payload.approval_status == "approved":
             lv.approved_by = current_user.id
-            lv.approved_at = datetime.now(timezone.utc)
+            lv.approved_at = datetime.now(UTC)
     db.commit()
     db.refresh(lv)
     return lv
@@ -690,7 +690,7 @@ def publish_video_project(
             detail="No rendered outputs found for current version.",
         )
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     published_items: list[VideoOutputResponse] = []
     for out in outputs:
         out.is_published = True

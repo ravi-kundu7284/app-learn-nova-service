@@ -10,6 +10,7 @@ from app.api.v1 import (
     health,
     learner,
     roadmaps,
+    studio_integration,
     users,
     video_admin,
     videos,
@@ -28,3 +29,4 @@ api_router.include_router(documents.router)
 api_router.include_router(admin.router)
 api_router.include_router(video_admin.router)
 api_router.include_router(videos.router)
+api_router.include_router(studio_integration.router)

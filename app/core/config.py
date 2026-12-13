@@ -1,7 +1,7 @@
 import re
 from functools import lru_cache
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -47,6 +47,12 @@ class Settings(BaseSettings):
     video_s3_prefix: str = "video-studio"
     usd_to_inr_rate: float = 85.0
 
+    # Sprint 8: Independent AI Video Studio Integration & Signed Webhooks
+    studio_api_base_url: str = "http://localhost:8100/api/v1"
+    studio_ui_base_url: str = "http://localhost:3010"
+    studio_integration_secret: str = "local-dev-learnova-studio-s2s-secret"
+    studio_webhook_secret: str = "local-dev-learnova-webhook-secret"
+
     @field_validator("db_schema")
     @classmethod
     def validate_db_schema(cls, value: str):
@@ -58,11 +64,32 @@ class Settings(BaseSettings):
     @classmethod
     def validate_secret_in_non_local(cls, value: str, info):
         environment = info.data.get("environment", "local")
-        if environment != "local" and len(value) < 32:
+        if environment not in {"local", "test"} and len(value) < 32:
             raise ValueError(
                 "JWT_SECRET_KEY must be at least 32 characters outside local development"
             )
         return value
+
+    @model_validator(mode="after")
+    def validate_integration_secrets_in_non_local(self) -> "Settings":
+        if self.environment not in {"local", "test"}:
+            dev_defaults = {
+                "unsafe-development-secret-change-me-please",
+                "local-dev-learnova-studio-s2s-secret",
+                "local-dev-learnova-webhook-secret",
+            }
+            for fname, min_len in (
+                ("jwt_secret_key", 32),
+                ("studio_integration_secret", 24),
+                ("studio_webhook_secret", 24),
+            ):
+                val = str(getattr(self, fname, "") or "").strip()
+                if len(val) < min_len or val in dev_defaults:
+                    raise ValueError(
+                        f"{fname.upper()} must be a non-default secret of >= {min_len} chars "
+                        f"when ENVIRONMENT={self.environment}"
+                    )
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -1,5 +1,5 @@
 import math
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -115,7 +115,7 @@ def record_ai_usage(
 
 def get_user_ai_usage_summary(db: Session, user_id: str, days: int = 30) -> dict:
     _, quota = get_quota_status(db, user_id)
-    since_dt = datetime.now(timezone.utc) - timedelta(days=days)
+    since_dt = datetime.now(UTC) - timedelta(days=days)
     since_date = date.today() - timedelta(days=days)
 
     logs = db.scalars(
@@ -191,7 +191,7 @@ def get_user_ai_usage_summary(db: Session, user_id: str, days: int = 30) -> dict
 
 
 def get_admin_ai_usage_report(db: Session, days: int = 30) -> dict:
-    since_dt = datetime.now(timezone.utc) - timedelta(days=days)
+    since_dt = datetime.now(UTC) - timedelta(days=days)
     since_date = date.today() - timedelta(days=days)
 
     users = db.scalars(select(User).order_by(User.created_at.desc())).all()

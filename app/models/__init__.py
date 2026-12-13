@@ -18,6 +18,7 @@ from app.models.learning import (
     Track,
     UserRoadmap,
 )
+from app.models.studio_integration import StudioLessonLink, StudioSyncedRelease
 from app.models.user import User
 from app.models.video import (
     VideoAsset,
@@ -66,4 +67,6 @@ __all__ = [
     "VideoReview",
     "VideoProviderUsage",
     "VideoLearnerPlayback",
+    "StudioLessonLink",
+    "StudioSyncedRelease",
 ]
