@@ -1,3 +1,4 @@
+from app.models.ai_config import AIProviderSetting, AIUsageLog
 from app.models.document import DocumentAsset
 from app.models.learner import LearnerProfile, LearningPreference
 from app.models.learning import (
@@ -34,6 +35,8 @@ from app.models.video import (
 
 __all__ = [
     "User",
+    "AIProviderSetting",
+    "AIUsageLog",
     "LearnerProfile",
     "LearningPreference",
     "LearnerSubscription",

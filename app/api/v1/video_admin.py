@@ -41,6 +41,8 @@ from app.schemas.video import (
     VoiceProfileCreate,
     VoiceProfileResponse,
 )
+from app.services.ai_provider import ai_execution_context, get_active_ai_config
+from app.services.ai_usage import record_ai_usage
 from app.services.seed import ensure_seeded
 from app.services.video_cost import (
     build_usage_summary,
@@ -153,17 +155,21 @@ def create_voice(
 
 
 @router.get("/providers", response_model=list[ProviderStatusItem])
-def list_provider_status(current_user: User = Depends(_studio_admin)):
+def list_provider_status(
+    current_user: User = Depends(_studio_admin),
+    db: Session = Depends(get_db),
+):
+    ai_cfg = get_active_ai_config(db)
     return [
         ProviderStatusItem(
             category="Script & Translation LLM",
-            provider=settings.ai_model or "OpenAI-compatible",
-            configured=bool(settings.ai_api_key and settings.ai_model),
+            provider=ai_cfg.model or "OpenAI-compatible",
+            configured=ai_cfg.source != "unconfigured",
             commercial_ready=True,
             pricing_summary="Pay-per-token (~₹2–₹8 per 30-min multi-language script)",
             free_tier="Depends on configured OpenAI/Gemini API tier",
             supported_languages=["English", "Hindi", "Hinglish"],
-            notes="Uses backend AI_BASE_URL / AI_API_KEY / AI_MODEL.",
+            notes=f"Active source: {ai_cfg.source} ({ai_cfg.provider} · {ai_cfg.base_url}).",
         ),
         ProviderStatusItem(
             category="Voice TTS (Primary Recommended)",
@@ -331,13 +337,22 @@ async def generate_project_script(
     check_monthly_budget(db)
     project = _get_project_or_404(db, project_id)
     lesson = db.get(Lesson, project.lesson_id)
-    sections, full_text, word_count, est_secs = await generate_structured_script(
-        branch=project.branch,
-        topic=project.topic,
-        lesson_title=lesson.title if lesson else project.topic,
-        lesson_summary=lesson.summary if lesson else "",
-        target_duration_minutes=project.target_duration_minutes,
-    )
+    with ai_execution_context(db) as active_cfg:
+        sections, full_text, word_count, est_secs = await generate_structured_script(
+            branch=project.branch,
+            topic=project.topic,
+            lesson_title=lesson.title if lesson else project.topic,
+            lesson_summary=lesson.summary if lesson else "",
+            target_duration_minutes=project.target_duration_minutes,
+        )
+        record_ai_usage(
+            db,
+            user_id=current_user.id,
+            operation="video_script",
+            messages=[{"role": "user", "content": f"{project.branch} {project.topic}"}],
+            completion_text=full_text,
+            config=active_cfg,
+        )
     latest_ver = db.scalar(
         select(VideoScript.version)
         .where(VideoScript.project_id == project.id)
@@ -458,14 +473,25 @@ async def translate_project(
 ):
     check_monthly_budget(db)
     project = _get_project_or_404(db, project_id)
-    return await _enqueue_or_run(
-        db,
-        project=project,
-        job_type="translate",
-        language=None,
-        payload={"languages": list(payload.languages)},
-        run_inline=payload.run_inline,
-    )
+    with ai_execution_context(db) as active_cfg:
+        job = await _enqueue_or_run(
+            db,
+            project=project,
+            job_type="translate",
+            language=None,
+            payload={"languages": list(payload.languages)},
+            run_inline=payload.run_inline,
+        )
+        record_ai_usage(
+            db,
+            user_id=current_user.id,
+            operation="video_translation",
+            messages=[{"role": "user", "content": ",".join(payload.languages)}],
+            completion_text=str(job.result_json or {}),
+            config=active_cfg,
+        )
+        db.commit()
+    return job
 
 
 @router.post("/projects/{project_id}/generate-audio", response_model=VideoGenerationJobResponse, status_code=202)
