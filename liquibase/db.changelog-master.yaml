@@ -1,0 +1,26 @@
+databaseChangeLog:
+  - property:
+      name: dbSchema
+      value: learnova
+      global: true
+  - include:
+      file: changelogs/0000-create-schema.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changelogs/0001-create-users.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changelogs/0002-learner-profiles.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changelogs/0003-learning-platform.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changelogs/0004-documents.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changelogs/0005-video-studio.sql
+      relativeToChangelogFile: true
+  - include:
+      file: changelogs/0006-ai-settings-and-usage.sql
+      relativeToChangelogFile: true

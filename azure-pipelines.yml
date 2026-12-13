@@ -12,21 +12,22 @@ pool:
   vmImage: 'ubuntu-latest'
 
 variables:
-  - group: learnova-backend-shared
+  - group: APP_NOVA_SERVICE
+  - group: Docker_Credentials
   - name: pythonVersion
     value: '3.12'
   - name: imageName
     value: 'learnova-api'
   - name: imageTag
     value: '$(Build.SourceVersion)'
-  # Expected variables in Azure DevOps Variable Group "learnova-backend-shared":
+  # Variable Group "APP_NOVA_SERVICE":
   # - AWS_REGION (e.g. ap-south-1)
-  # - AWS_ECR_REGISTRY (e.g. 123456789012.dkr.ecr.ap-south-1.amazonaws.com)
-  # - AWS_DEPLOY_ROLE_ARN (optional, for OIDC federation) OR secret AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
-  # - EC2_HOST (Elastic IP or DNS of EC2 host)
-  # - EC2_SSH_USER (restricted deploy user, e.g. deploy)
-  # - EC2_APP_DIR (e.g. /opt/learnova/app-learn-nova-service)
-  # - Secure File "learnova-ec2-deploy-key" (ED25519 private key)
+  # - AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (secret, restricted CI pusher)
+  # - EC2_HOST, EC2_SSH_USER, EC2_APP_DIR
+  # - Secure File "learnova-ec2-deploy-key"
+  #
+  # Variable Group "Docker_Credentials" (shared across service & UI):
+  # - AWS_ECR_REGISTRY / containerRegistry / acrServiceConnection (or Docker registry credentials)
 
 stages:
   - template: pipelines/ci.yml

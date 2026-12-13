@@ -1,0 +1,53 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: learnova-video-worker
+  labels:
+    app: learnova-video-worker
+    app.kubernetes.io/name: learnova-video-worker
+    app.kubernetes.io/part-of: learnova
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: learnova-video-worker
+  template:
+    metadata:
+      labels:
+        app: learnova-video-worker
+    spec:
+      imagePullSecrets:
+        - name: regcred
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+      containers:
+        - name: video-worker
+          image: learnova-video-worker:latest
+          imagePullPolicy: Always
+          command: ["python", "-m", "app.workers.video_worker"]
+          envFrom:
+            - configMapKeyRef:
+                name: learnova-api-config
+            - secretRef:
+                name: learnova-api-secrets
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: worker-scratch
+              mountPath: /tmp/learnova-video-studio
+          resources:
+            requests:
+              cpu: 150m
+              memory: 256Mi
+            limits:
+              cpu: 750m
+              memory: 768Mi
+      volumes:
+        - name: worker-scratch
+          emptyDir:
+            sizeLimit: 1Gi

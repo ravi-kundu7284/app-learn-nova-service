@@ -1,11 +1,14 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_roles
+from app.core.config import settings
+from app.core.crypto import decrypt_secret, encrypt_secret, mask_api_key
 from app.db.session import get_db
+from app.models.ai_config import AIProviderSetting
 from app.models.learning import (
     AIDailyUsage,
     ContentDraft,
@@ -16,17 +19,30 @@ from app.models.learning import (
 )
 from app.models.user import User, UserRole
 from app.schemas.learning import (
+    AdminAIConfigResponse,
+    AdminAIConfigTestRequest,
+    AdminAIConfigTestResponse,
+    AdminAIConfigUpdateRequest,
+    AdminAIUsageReportResponse,
     AdminDraftGenerateRequest,
     AdminOverviewResponse,
     ContentDraftResponse,
 )
 from app.services.ai_learning import build_verified_dsa_draft
-from app.services.ai_provider import generate_completion
+from app.services.ai_provider import (
+    PROVIDER_DEFAULTS,
+    ai_execution_context,
+    generate_completion,
+    get_active_ai_config,
+    test_ai_connection,
+)
+from app.services.ai_usage import get_admin_ai_usage_report, record_ai_usage
 from app.services.dsa_runner import validate_dsa_draft_payload
 from app.services.seed import ensure_seeded
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 _admin_or_instructor = require_roles(UserRole.ADMIN, UserRole.INSTRUCTOR)
+_admin_only = require_roles(UserRole.ADMIN)
 
 
 @router.get("/overview", response_model=AdminOverviewResponse)
@@ -70,29 +86,45 @@ async def generate_admin_draft(
     db: Session = Depends(get_db),
 ):
     if payload.content_type == "dsa_problem":
-        draft_payload, v_status, v_log = await build_verified_dsa_draft(
-            completion_fn=generate_completion,
-            topic=payload.topic,
-            pattern=payload.pattern,
-            difficulty=payload.difficulty,
-            branch=payload.branch,
-            trend_focus="Trending 2026 Placement & Industry",
-            learner_context=f"Target branch: {payload.branch}, difficulty: {payload.difficulty}",
-        )
+        with ai_execution_context(db) as active_cfg:
+            draft_payload, v_status, v_log = await build_verified_dsa_draft(
+                completion_fn=generate_completion,
+                topic=payload.topic,
+                pattern=payload.pattern,
+                difficulty=payload.difficulty,
+                branch=payload.branch,
+                trend_focus="Trending 2026 Placement & Industry",
+                learner_context=f"Target branch: {payload.branch}, difficulty: {payload.difficulty}",
+            )
+            record_ai_usage(
+                db,
+                user_id=current_user.id,
+                operation="admin_draft",
+                messages=[{"role": "user", "content": f"{payload.branch} {payload.topic} {payload.pattern}"}],
+                completion_text=str(draft_payload),
+                config=active_cfg,
+            )
     else:
-        raw = await generate_completion(
-            [
-                {
-                    "role": "system",
-                    "content": "Create a concise, hands-on Crio-style learning draft in Markdown for multi-branch students.",
-                },
-                {
-                    "role": "user",
-                    "content": f"Type: {payload.content_type}\nBranch: {payload.branch}\nTopic: {payload.topic}\nDifficulty: {payload.difficulty}",
-                },
-            ],
-            max_tokens=1800,
-        )
+        messages = [
+            {
+                "role": "system",
+                "content": "Create a concise, hands-on Crio-style learning draft in Markdown for multi-branch students.",
+            },
+            {
+                "role": "user",
+                "content": f"Type: {payload.content_type}\nBranch: {payload.branch}\nTopic: {payload.topic}\nDifficulty: {payload.difficulty}",
+            },
+        ]
+        with ai_execution_context(db) as active_cfg:
+            raw = await generate_completion(messages, max_tokens=1800)
+            record_ai_usage(
+                db,
+                user_id=current_user.id,
+                operation="admin_draft",
+                messages=messages,
+                completion_text=raw,
+                config=active_cfg,
+            )
         draft_payload = {
             "title": payload.topic,
             "slug": payload.topic.lower().replace(" ", "-")[:80],
@@ -240,3 +272,150 @@ def reject_draft(
     db.commit()
     db.refresh(draft)
     return draft
+
+
+def _validate_base_url(url: str) -> str:
+    cleaned = url.strip().rstrip("/")
+    if not (cleaned.startswith("https://") or cleaned.startswith("http://")):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="AI base URL must start with http:// or https://",
+        )
+    return cleaned
+
+
+def _build_ai_config_response(db: Session) -> AdminAIConfigResponse:
+    row = db.get(AIProviderSetting, "default")
+    active = get_active_ai_config(db)
+    has_db_key = bool(row and row.encrypted_api_key)
+    masked = ""
+    if has_db_key and row is not None:
+        masked = row.api_key_last4 or "****"
+    elif settings.ai_api_key:
+        masked = mask_api_key(settings.ai_api_key)
+
+    return AdminAIConfigResponse(
+        provider=row.provider if row else active.provider,
+        base_url=row.base_url if row else active.base_url,
+        model=row.model if row else active.model,
+        is_active=row.is_active if row else active.is_active,
+        configured=active.source != "unconfigured",
+        source=active.source,  # type: ignore[arg-type]
+        masked_api_key=masked,
+        has_db_key=has_db_key,
+        updated_at=row.updated_at if row else None,
+    )
+
+
+@router.get("/ai-config", response_model=AdminAIConfigResponse)
+def read_admin_ai_config(
+    current_user: User = Depends(_admin_only),
+    db: Session = Depends(get_db),
+):
+    return _build_ai_config_response(db)
+
+
+@router.put("/ai-config", response_model=AdminAIConfigResponse)
+def update_admin_ai_config(
+    payload: AdminAIConfigUpdateRequest,
+    current_user: User = Depends(_admin_only),
+    db: Session = Depends(get_db),
+):
+    default_url, _ = PROVIDER_DEFAULTS.get(payload.provider, PROVIDER_DEFAULTS["openai"])
+    cleaned_url = _validate_base_url(payload.base_url or default_url)
+    cleaned_model = payload.model.strip()
+
+    row = db.get(AIProviderSetting, "default")
+    if row is None:
+        row = AIProviderSetting(
+            id="default",
+            provider=payload.provider,
+            base_url=cleaned_url,
+            model=cleaned_model,
+            is_active=payload.is_active,
+            updated_by=current_user.id,
+        )
+        db.add(row)
+    else:
+        row.provider = payload.provider
+        row.base_url = cleaned_url
+        row.model = cleaned_model
+        row.is_active = payload.is_active
+        row.updated_by = current_user.id
+
+    if payload.api_key is not None and payload.api_key.strip():
+        raw_key = payload.api_key.strip()
+        row.encrypted_api_key = encrypt_secret(raw_key)
+        row.api_key_last4 = mask_api_key(raw_key)
+
+    db.commit()
+    db.refresh(row)
+    return _build_ai_config_response(db)
+
+
+@router.delete("/ai-config/key", response_model=AdminAIConfigResponse)
+def clear_admin_ai_key(
+    current_user: User = Depends(_admin_only),
+    db: Session = Depends(get_db),
+):
+    row = db.get(AIProviderSetting, "default")
+    if row is not None:
+        row.encrypted_api_key = ""
+        row.api_key_last4 = ""
+        row.updated_by = current_user.id
+        db.commit()
+    return _build_ai_config_response(db)
+
+
+@router.post("/ai-config/test", response_model=AdminAIConfigTestResponse)
+async def test_admin_ai_config(
+    payload: AdminAIConfigTestRequest,
+    current_user: User = Depends(_admin_only),
+    db: Session = Depends(get_db),
+):
+    row = db.get(AIProviderSetting, "default")
+    active = get_active_ai_config(db)
+
+    provider = payload.provider or (row.provider if row else active.provider) or "openai"
+    base_url = _validate_base_url(
+        payload.base_url or (row.base_url if row else active.base_url) or settings.ai_base_url
+    )
+    model = (payload.model or (row.model if row else active.model) or settings.ai_model).strip()
+
+    api_key = (payload.api_key or "").strip()
+    if not api_key:
+        if row is not None and row.encrypted_api_key:
+            api_key = decrypt_secret(row.encrypted_api_key)
+        elif settings.ai_api_key:
+            api_key = settings.ai_api_key
+
+    result = await test_ai_connection(
+        provider=provider,
+        base_url=base_url,
+        api_key=api_key,
+        model=model,
+    )
+    record_ai_usage(
+        db,
+        user_id=current_user.id,
+        operation="connection_test",
+        explicit_usage={
+            "provider": provider,
+            "model": result["model"],
+            "prompt_tokens": result["prompt_tokens"],
+            "completion_tokens": result["completion_tokens"],
+            "total_tokens": result["total_tokens"],
+            "is_estimated_tokens": False,
+        },
+    )
+    db.commit()
+    return AdminAIConfigTestResponse(**result)
+
+
+@router.get("/ai-usage", response_model=AdminAIUsageReportResponse)
+def read_admin_ai_usage(
+    days: int = Query(default=30, ge=1, le=365),
+    current_user: User = Depends(_admin_or_instructor),
+    db: Session = Depends(get_db),
+):
+    return get_admin_ai_usage_report(db, days=days)

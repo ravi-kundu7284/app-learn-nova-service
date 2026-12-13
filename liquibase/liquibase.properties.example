@@ -1,0 +1,9 @@
+# Template only — copy to liquibase/liquibase.properties (gitignored) and set real credentials.
+changeLogFile: liquibase/db.changelog-master.yaml
+url: jdbc:postgresql://localhost:5433/learnNovaDB
+username: postgres
+password: replace-with-local-or-env-password
+driver: org.postgresql.Driver
+liquibaseSchemaName: dev
+parameter.dbSchema: dev
+logLevel: info

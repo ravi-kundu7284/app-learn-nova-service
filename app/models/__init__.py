@@ -1,3 +1,4 @@
+from app.models.ai_config import AIProviderSetting, AIUsageLog
 from app.models.document import DocumentAsset
 from app.models.learner import LearnerProfile, LearningPreference
 from app.models.learning import (
@@ -18,9 +19,24 @@ from app.models.learning import (
     UserRoadmap,
 )
 from app.models.user import User
+from app.models.video import (
+    VideoAsset,
+    VideoGenerationJob,
+    VideoLanguageVersion,
+    VideoLearnerPlayback,
+    VideoOutput,
+    VideoProject,
+    VideoProviderUsage,
+    VideoReview,
+    VideoScript,
+    VideoTeacherProfile,
+    VideoVoiceProfile,
+)
 
 __all__ = [
     "User",
+    "AIProviderSetting",
+    "AIUsageLog",
     "LearnerProfile",
     "LearningPreference",
     "LearnerSubscription",
@@ -39,4 +55,15 @@ __all__ = [
     "StudyActivityLog",
     "ContentDraft",
     "DocumentAsset",
+    "VideoTeacherProfile",
+    "VideoVoiceProfile",
+    "VideoProject",
+    "VideoScript",
+    "VideoLanguageVersion",
+    "VideoAsset",
+    "VideoGenerationJob",
+    "VideoOutput",
+    "VideoReview",
+    "VideoProviderUsage",
+    "VideoLearnerPlayback",
 ]

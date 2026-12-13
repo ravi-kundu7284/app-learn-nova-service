@@ -12,17 +12,13 @@
    - `learnova-staging`
    - `learnova-production` → **Approvals and checks → Approvals** → Add lead reviewer(s).
 3. Upload restricted ED25519 SSH key as **Secure File** (`Pipelines → Library → Secure files`): `learnova-ec2-deploy-key`.
-4. Create **Variable Group** `learnova-backend-shared`:
-
-| Variable | Secret | Example / Description |
-|---|---|---|
-| `AWS_REGION` | No | `ap-south-1` |
-| `AWS_ECR_REGISTRY` | No | `123456789012.dkr.ecr.ap-south-1.amazonaws.com` |
-| `EC2_HOST` | No | `<EC2_ELASTIC_IP>` |
-| `EC2_SSH_USER` | No | `deploy` |
-| `EC2_APP_DIR` | No | `/opt/learnova/app-learn-nova-service` |
-| `AWS_ACCESS_KEY_ID` | Yes | Restricted `LearnovaCIDeployer` key (only ECR push; rotated every 90 days) |
-| `AWS_SECRET_ACCESS_KEY` | Yes | Restricted `LearnovaCIDeployer` secret |
+4. Create **Variable Groups** (`Pipelines → Library → Variable groups`):
+   - `APP_NOVA_SERVICE` (backend service settings):
+     - `AWS_REGION` (`ap-south-1`), `EC2_HOST`, `EC2_SSH_USER` (`deploy`), `EC2_APP_DIR` (`/opt/learnova/app-learn-nova-service`), and secret `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (restricted `LearnovaCIDeployer`, rotated every 90 days).
+   - `APP_NOVA_UI` (frontend service settings):
+     - `NEXT_PUBLIC_API_BASE_URL`, `azureSubscription`, `azureResourceGroup`, `devUiContainerAppName`, `prodUiContainerAppName`.
+   - `Docker_Credentials` (common registry group linked by both `APP_NOVA_SERVICE` and `APP_NOVA_UI` pipelines):
+     - `AWS_ECR_REGISTRY` (e.g. `123456789012.dkr.ecr.ap-south-1.amazonaws.com`), `containerRegistry`, `acrServiceConnection`.
 
 > **AWS OIDC Note:** Prefer OIDC federation (`AWS IAM Identity Provider` for Azure DevOps / GitHub) if your Azure DevOps organization enables workload identity tokens for AWS STS `AssumeRoleWithWebIdentity`. Otherwise, use a dedicated IAM user scoped strictly to `ecr:*` on `learnova-api` (no EC2/S3/IAM admin rights) and rotate access keys every 90 days.
 

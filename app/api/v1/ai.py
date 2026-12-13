@@ -1,6 +1,6 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -19,6 +19,7 @@ from app.schemas.learning import (
     ConversationMessageCreate,
     ConversationSummary,
     DSADraftGenerateRequest,
+    UserAIUsageResponse,
 )
 from app.services.ai_learning import (
     build_learner_context,
@@ -26,7 +27,8 @@ from app.services.ai_learning import (
     consume_quota,
     get_quota_status,
 )
-from app.services.ai_provider import generate_completion
+from app.services.ai_provider import ai_execution_context, generate_completion
+from app.services.ai_usage import get_user_ai_usage_summary, record_ai_usage
 
 router = APIRouter(prefix="/ai", tags=["AI learning"])
 
@@ -52,6 +54,17 @@ def read_quota(
     _, quota = get_quota_status(db, current_user.id)
     db.commit()
     return quota
+
+
+@router.get("/usage", response_model=UserAIUsageResponse)
+def read_my_ai_usage(
+    days: int = Query(default=30, ge=1, le=365),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    summary = get_user_ai_usage_summary(db, current_user.id, days=days)
+    db.commit()
+    return summary
 
 
 @router.get("/conversations", response_model=list[ConversationSummary])
@@ -154,7 +167,16 @@ async def send_conversation_message(
         messages_for_ai.append({"role": prev.role, "content": prev.content})
     messages_for_ai.append({"role": "user", "content": payload.content})
 
-    answer = await generate_completion(messages_for_ai, max_tokens=1400)
+    with ai_execution_context(db) as active_cfg:
+        answer = await generate_completion(messages_for_ai, max_tokens=1400)
+        record_ai_usage(
+            db,
+            user_id=current_user.id,
+            operation="conversation",
+            messages=messages_for_ai,
+            completion_text=answer,
+            config=active_cfg,
+        )
 
     user_msg = AIMessage(
         conversation_id=convo.id,
@@ -201,14 +223,25 @@ async def tutor(
         f"Learner question: {payload.question}\n\n"
         "Explain at an appropriate level. Use concise sections and a concrete example where useful."
     )
-    answer = await generate_completion(
-        [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
-        max_tokens=1400,
-    )
+    messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]
+    with ai_execution_context(db) as active_cfg:
+        answer = await generate_completion(messages, max_tokens=1400)
+        record_ai_usage(
+            db,
+            user_id=current_user.id,
+            operation="tutor",
+            messages=messages,
+            completion_text=answer,
+            config=active_cfg,
+        )
     db.commit()
     return AIResponse(
         content=answer,
-        provider_model=settings.ai_model,
+        provider_model=(
+            active_cfg.model
+            if active_cfg.source != "unconfigured"
+            else (settings.ai_model or active_cfg.model)
+        ),
         review_required=False,
         disclaimer="AI explanations can contain mistakes. Verify important academic or professional information.",
     )
@@ -237,14 +270,25 @@ async def generate_learning_content(
         f"Learner context:\n{context}\n"
         "Tailor vocabulary and depth to the learner. Include learning objectives and a short recap."
     )
-    content = await generate_completion(
-        [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
-        max_tokens=2200,
-    )
+    messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]
+    with ai_execution_context(db) as active_cfg:
+        content = await generate_completion(messages, max_tokens=2200)
+        record_ai_usage(
+            db,
+            user_id=current_user.id,
+            operation="generate",
+            messages=messages,
+            completion_text=content,
+            config=active_cfg,
+        )
     db.commit()
     return AIResponse(
         content=content,
-        provider_model=settings.ai_model,
+        provider_model=(
+            active_cfg.model
+            if active_cfg.source != "unconfigured"
+            else (settings.ai_model or active_cfg.model)
+        ),
         review_required=True,
         disclaimer=(
             "Generated material is a draft, not verified courseware. Review factual claims and answers "
@@ -262,15 +306,24 @@ async def generate_trending_dsa_draft(
 ):
     consume_quota(db, current_user.id, "generate")
     context = build_learner_context(db, current_user.id)
-    draft_payload, v_status, v_log = await build_verified_dsa_draft(
-        completion_fn=generate_completion,
-        topic=payload.topic,
-        pattern=payload.pattern,
-        difficulty=payload.difficulty,
-        branch=payload.branch,
-        trend_focus=payload.trend_focus,
-        learner_context=context,
-    )
+    with ai_execution_context(db) as active_cfg:
+        draft_payload, v_status, v_log = await build_verified_dsa_draft(
+            completion_fn=generate_completion,
+            topic=payload.topic,
+            pattern=payload.pattern,
+            difficulty=payload.difficulty,
+            branch=payload.branch,
+            trend_focus=payload.trend_focus,
+            learner_context=context,
+        )
+        record_ai_usage(
+            db,
+            user_id=current_user.id,
+            operation="generate_dsa",
+            messages=[{"role": "user", "content": f"{payload.branch} {payload.topic} {payload.pattern}"}],
+            completion_text=str(draft_payload),
+            config=active_cfg,
+        )
     draft = ContentDraft(
         created_by=current_user.id,
         content_type="dsa_problem",

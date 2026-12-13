@@ -315,3 +315,109 @@ class AdminOverviewResponse(BaseModel):
     published_dsa_problems: int
     drafts_pending_review: int
     ai_turns_today: int
+
+
+class AdminAIConfigResponse(BaseModel):
+    provider: str
+    base_url: str
+    model: str
+    is_active: bool
+    configured: bool
+    source: Literal["admin_db", "env", "unconfigured"]
+    masked_api_key: str = ""
+    has_db_key: bool = False
+    updated_at: datetime | None = None
+
+
+class AdminAIConfigUpdateRequest(BaseModel):
+    provider: Literal["openai", "openrouter", "groq", "custom"] = "openai"
+    base_url: str = Field(default="https://api.openai.com/v1", min_length=8, max_length=320)
+    model: str = Field(default="gpt-4o-mini", min_length=1, max_length=120)
+    api_key: str | None = Field(default=None, max_length=400)
+    is_active: bool = True
+
+
+class AdminAIConfigTestRequest(BaseModel):
+    provider: Literal["openai", "openrouter", "groq", "custom"] | None = None
+    base_url: str | None = Field(default=None, max_length=320)
+    model: str | None = Field(default=None, max_length=120)
+    api_key: str | None = Field(default=None, max_length=400)
+
+
+class AdminAIConfigTestResponse(BaseModel):
+    ok: bool
+    provider: str
+    model: str
+    latency_ms: int
+    reply_preview: str
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+
+
+class AIOperationUsageItem(BaseModel):
+    operation: str
+    requests_count: int
+    total_tokens: int
+    estimated_cost_usd: float
+    estimated_cost_inr: float
+
+
+class UserAIUsageLogItem(BaseModel):
+    id: str
+    operation: str
+    provider: str
+    model: str
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    estimated_cost_usd: float
+    estimated_cost_inr: float
+    is_estimated_tokens: bool
+    created_at: datetime
+
+
+class UserAIUsageResponse(BaseModel):
+    days: int
+    quota: AIQuotaResponse
+    total_requests: int
+    period_tutor_turns: int
+    period_generations: int
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    estimated_cost_usd: float
+    estimated_cost_inr: float
+    by_operation: list[AIOperationUsageItem] = Field(default_factory=list)
+    recent_logs: list[UserAIUsageLogItem] = Field(default_factory=list)
+
+
+class AdminUserAIUsageItem(BaseModel):
+    user_id: str
+    email: str
+    full_name: str
+    role: str
+    plan: str
+    requests_count: int
+    tutor_turns: int
+    generations_count: int
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    estimated_cost_usd: float
+    estimated_cost_inr: float
+    last_active_at: datetime | None = None
+
+
+class AdminAIUsageReportResponse(BaseModel):
+    days: int
+    total_users: int
+    active_ai_users: int
+    total_requests: int
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    total_cost_usd: float
+    total_cost_inr: float
+    by_operation: list[AIOperationUsageItem] = Field(default_factory=list)
+    users: list[AdminUserAIUsageItem] = Field(default_factory=list)

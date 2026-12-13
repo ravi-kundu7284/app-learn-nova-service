@@ -1,3 +1,5 @@
+import re
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -17,6 +19,10 @@ else:
             "pool_recycle": settings.db_pool_recycle,
         }
     )
+    if settings.db_schema:
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", settings.db_schema):
+            raise ValueError(f"Invalid db_schema identifier: {settings.db_schema!r}")
+        engine_kwargs["connect_args"] = {"options": f"-csearch_path={settings.db_schema},public"}
 
 engine = create_engine(settings.database_url, **engine_kwargs)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)

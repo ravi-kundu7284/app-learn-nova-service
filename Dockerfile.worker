@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1
+# Dedicated FFmpeg-enabled worker image so the FastAPI API pod stays lightweight.
+
+FROM python:3.12.8-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg librsvg2-bin \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd --system --gid 1001 appgroup \
+    && useradd --system --uid 1001 --gid appgroup --create-home appuser
+
+WORKDIR /app
+
+COPY pyproject.toml .
+RUN pip install --no-cache-dir --upgrade pip==25.1.1 \
+    && pip install --no-cache-dir .
+
+COPY --chown=appuser:appgroup app ./app
+COPY --chown=appuser:appgroup alembic.ini .
+COPY --chown=appuser:appgroup migrations ./migrations
+
+RUN mkdir -p /tmp/learnova-video-studio && chown -R appuser:appgroup /tmp/learnova-video-studio
+
+USER appuser
+
+CMD ["python", "-m", "app.workers.video_worker"]

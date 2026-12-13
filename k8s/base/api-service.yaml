@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: learnova-api
+  labels:
+    app: learnova-api
+    app.kubernetes.io/name: learnova-api
+    app.kubernetes.io/part-of: learnova
+spec:
+  # Private internal Kubernetes service (exposed only via K3s Ingress or local reverse proxy)
+  type: ClusterIP
+  selector:
+    app: learnova-api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
