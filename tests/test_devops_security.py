@@ -175,7 +175,7 @@ def test_liquibase_changelogs_cover_all_sqlalchemy_tables():
     root = Path(__file__).resolve().parent.parent / "liquibase"
     master = yaml.safe_load((root / "db.changelog-master.yaml").read_text(encoding="utf-8"))
     included = [entry["include"]["file"] for entry in master["databaseChangeLog"] if "include" in entry]
-    assert len(included) == 7
+    assert len(included) == 8
     assert included[0] == "changelogs/0000-create-schema.sql"
 
     combined_sql = ""

@@ -23,6 +23,8 @@ from app.models import (  # noqa: F401
     Module,
     RoadmapMilestone,
     SkillMastery,
+    StudioLessonLink,
+    StudioSyncedRelease,
     StudyActivityLog,
     Track,
     User,

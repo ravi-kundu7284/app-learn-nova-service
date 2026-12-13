@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
@@ -108,7 +108,7 @@ def estimate_project_cost_inr(
 
 
 def get_monthly_spent_inr(db: Session) -> float:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     spent = db.scalar(
         select(func.coalesce(func.sum(VideoProviderUsage.cost_inr), 0.0)).where(

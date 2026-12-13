@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import select
@@ -402,7 +402,7 @@ async def process_job(db: Session, job: VideoGenerationJob) -> VideoGenerationJo
         return job
 
     job.status = "running"
-    job.started_at = datetime.now(timezone.utc)
+    job.started_at = datetime.now(UTC)
     job.progress_pct = 15
     db.commit()
 
@@ -423,13 +423,13 @@ async def process_job(db: Session, job: VideoGenerationJob) -> VideoGenerationJo
         job.status = "completed"
         job.progress_pct = 100
         job.result_json = result
-        job.finished_at = datetime.now(timezone.utc)
+        job.finished_at = datetime.now(UTC)
         db.commit()
     except Exception as exc:
         logger.exception("Video job %s failed", job.id)
         job.status = "failed"
         job.error_message = str(exc)[:1000]
-        job.finished_at = datetime.now(timezone.utc)
+        job.finished_at = datetime.now(UTC)
         project.status = "failed"
         db.commit()
 

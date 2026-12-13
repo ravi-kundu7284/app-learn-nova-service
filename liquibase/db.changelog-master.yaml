@@ -24,3 +24,6 @@ databaseChangeLog:
   - include:
       file: changelogs/0006-ai-settings-and-usage.sql
       relativeToChangelogFile: true
+  - include:
+      file: changelogs/0007-studio-integration.sql
+      relativeToChangelogFile: true

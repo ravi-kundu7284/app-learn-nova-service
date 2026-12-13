@@ -1,15 +1,18 @@
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from fastapi.responses import FileResponse
+from jwt import InvalidTokenError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.config import settings
+from app.core.security import create_access_token, decode_access_token
 from app.db.session import get_db
 from app.models.learning import Lesson, LessonProgress
-from app.models.user import User
+from app.models.studio_integration import StudioSyncedRelease
+from app.models.user import User, UserStatus
 from app.models.video import VideoLanguageVersion, VideoLearnerPlayback, VideoOutput
 from app.schemas.video import (
     LessonVideoOutputItem,
@@ -51,8 +54,48 @@ def get_lesson_videos(
         if out.language not in latest_by_lang:
             latest_by_lang[out.language] = out
 
+    # Prioritize synced releases from external AI Video Studio when active & published,
+    # while preserving legacy Learnova VideoOutput items so existing courses keep working.
+    media_token = create_access_token(current_user.id)
+
+    def _with_media_token(raw_url: str) -> str:
+        if not raw_url or not raw_url.startswith("/"):
+            return raw_url
+        sep = "&" if "?" in raw_url else "?"
+        return f"{raw_url}{sep}media_token={media_token}"
+
     items: list[LessonVideoOutputItem] = []
+    synced_active = db.scalars(
+        select(StudioSyncedRelease)
+        .where(
+            StudioSyncedRelease.lesson_id == lesson.id,
+            StudioSyncedRelease.is_published.is_(True),
+            StudioSyncedRelease.is_current.is_(True),
+        )
+        .order_by(StudioSyncedRelease.version_number.desc(), StudioSyncedRelease.language.asc())
+    ).all()
+    synced_langs: set[str] = set()
+    for rel in synced_active:
+        if rel.language in synced_langs:
+            continue
+        synced_langs.add(rel.language)
+        items.append(
+            LessonVideoOutputItem(
+                id=rel.id,
+                language=rel.language,
+                resolution=rel.resolution,
+                duration_seconds=max(1, int(round(rel.duration_seconds))),
+                video_url=_with_media_token(resolve_media_url(rel.video_s3_key)),
+                thumbnail_url=_with_media_token(resolve_media_url(rel.thumbnail_s3_key)),
+                subtitle_vtt=rel.subtitle_vtt,
+                chapters=rel.chapters_json,
+                version=rel.version_number,
+            )
+        )
+
     for lang, out in latest_by_lang.items():
+        if lang in synced_langs:
+            continue
         lang_ver = db.scalar(
             select(VideoLanguageVersion)
             .where(
@@ -67,8 +110,8 @@ def get_lesson_videos(
                 language=out.language,
                 resolution=out.resolution,
                 duration_seconds=out.duration_seconds,
-                video_url=resolve_media_url(out.video_s3_key),
-                thumbnail_url=resolve_media_url(out.thumbnail_s3_key),
+                video_url=_with_media_token(resolve_media_url(out.video_s3_key)),
+                thumbnail_url=_with_media_token(resolve_media_url(out.thumbnail_s3_key)),
                 subtitle_vtt=lang_ver.subtitle_vtt if lang_ver else "",
                 chapters=out.chapters_json,
                 version=out.version,
@@ -135,12 +178,45 @@ def update_lesson_playback(
     }
 
 
+def _authorize_media_user(
+    *,
+    db: Session,
+    authorization: str | None,
+    media_token: str | None,
+) -> User:
+    token = None
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+    elif media_token:
+        token = media_token.strip()
+    unauthorized = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid or expired authentication token",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    if not token:
+        raise unauthorized
+    try:
+        user_id = decode_access_token(token).get("sub")
+        if not user_id:
+            raise unauthorized
+    except InvalidTokenError:
+        raise unauthorized from None
+    user = db.get(User, user_id)
+    if user is None or user.status != UserStatus.ACTIVE:
+        raise unauthorized
+    return user
+
+
 @router.get("/media/{asset_path:path}")
 def serve_local_video_media(
     asset_path: str,
-    current_user: User = Depends(get_current_user),
+    media_token: str | None = Query(default=None),
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
 ):
-    """Serve rendered assets safely in local/dev mode when S3_BUCKET_NAME is unset."""
+    """Serve rendered assets safely in local/dev mode via Bearer header or signed media_token."""
+    _authorize_media_user(db=db, authorization=authorization, media_token=media_token)
     prefix = settings.video_s3_prefix.strip("/")
     rel = asset_path.lstrip("/")
     if rel.startswith(f"{prefix}/"):
