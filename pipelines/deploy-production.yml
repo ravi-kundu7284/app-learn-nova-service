@@ -8,12 +8,12 @@ parameters:
 
 stages:
   - stage: DeployProduction
-    displayName: 'CD - Deploy to Production (api.learnova.in)'
+    displayName: 'CD - Deploy to EC2 K3s Production (learnova-prod)'
     dependsOn: DeployStaging
     condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
     jobs:
-      - deployment: DeployEC2Production
-        displayName: 'Deploy Production Container on EC2 (Approval Required)'
+      - deployment: DeployK3sProduction
+        displayName: 'Deploy Postgres + FastAPI on K3s (Approval Required)'
         environment: 'learnova-production'
         strategy:
           runOnce:
@@ -31,12 +31,31 @@ stages:
                     mkdir -p ~/.ssh
                     ssh-keyscan -H "$(EC2_HOST)" >> ~/.ssh/known_hosts
 
-                    IMAGE_REF="${AWS_ECR_REGISTRY}/${{ parameters.imageName }}:${{ parameters.imageTag }}"
+                    if [ -n "${AWS_ECR_REGISTRY:-}" ]; then
+                      IMAGE_REF="${AWS_ECR_REGISTRY}/${{ parameters.imageName }}:${{ parameters.imageTag }}"
+                      REG_SERVER="${AWS_ECR_REGISTRY}"
+                      REG_USER="AWS"
+                      REG_PASS="$(aws ecr get-login-password --region "${AWS_REGION}")"
+                    else
+                      REGISTRY_HOST="${DOCKER_REGISTRY:-docker.io}"
+                      if [ "${REGISTRY_HOST}" = "docker.io" ]; then
+                        IMAGE_REF="${DOCKER_USERNAME}/${{ parameters.imageName }}:${{ parameters.imageTag }}"
+                      else
+                        IMAGE_REF="${REGISTRY_HOST}/${DOCKER_USERNAME}/${{ parameters.imageName }}:${{ parameters.imageTag }}"
+                      fi
+                      REG_SERVER="${REGISTRY_HOST}"
+                      REG_USER="${DOCKER_USERNAME}"
+                      REG_PASS="${DOCKER_PASSWORD}"
+                    fi
+
                     ssh -i "$(ec2DeployKey.secureFilePath)" "$(EC2_SSH_USER)@$(EC2_HOST)" \
                       "set -euo pipefail; \
                        cd $(EC2_APP_DIR); \
                        git pull --ff-only origin main; \
-                       aws ecr get-login-password --region ${AWS_REGION} | docker login --username AWS --password-stdin ${AWS_ECR_REGISTRY}; \
-                       ./scripts/deploy.sh production '${IMAGE_REF}'; \
-                       ./scripts/health-check.sh production 'https://api.learnova.in'"
-                  displayName: 'Deploy production image, migrate DB & verify HTTPS health'
+                       REGISTRY_SERVER='${REG_SERVER}' REGISTRY_USER='${REG_USER}' REGISTRY_PASSWORD='${REG_PASS}' \
+                       ./scripts/k3s-deploy.sh production '${IMAGE_REF}'"
+                  displayName: 'Deploy K3s production PostgreSQL, FastAPI & verify health/logs'
+                  env:
+                    AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+                    AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
+                    DOCKER_PASSWORD: $(DOCKER_PASSWORD)

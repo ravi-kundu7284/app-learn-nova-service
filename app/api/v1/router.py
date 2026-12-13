@@ -11,6 +11,8 @@ from app.api.v1 import (
     learner,
     roadmaps,
     users,
+    video_admin,
+    videos,
 )
 
 api_router = APIRouter()
@@ -24,3 +26,5 @@ api_router.include_router(dsa.router)
 api_router.include_router(roadmaps.router)
 api_router.include_router(documents.router)
 api_router.include_router(admin.router)
+api_router.include_router(video_admin.router)
+api_router.include_router(videos.router)

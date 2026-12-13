@@ -1,3 +1,4 @@
+import re
 from functools import lru_cache
 
 from pydantic import field_validator
@@ -11,6 +12,7 @@ class Settings(BaseSettings):
     environment: str = "local"
     api_v1_prefix: str = "/api/v1"
     database_url: str = "sqlite:///./learnova.db"
+    db_schema: str = "learnova"
     db_pool_size: int = 5
     db_max_overflow: int = 10
     db_pool_timeout: int = 30
@@ -25,12 +27,32 @@ class Settings(BaseSettings):
     ai_api_key: str = ""
     ai_model: str = ""
 
-    # Private S3 document storage (uses EC2 IAM instance role by default)
+    # Private S3 storage (uses EC2 IAM Instance Role by default)
     s3_bucket_name: str = ""
     s3_region: str = "ap-south-1"
     s3_documents_prefix: str = "documents"
     s3_presigned_expire_seconds: int = 300
     max_upload_bytes: int = 10 * 1024 * 1024
+
+    # AI Video Studio providers & cost controls (never expose keys to frontend)
+    video_tts_provider: str = "azure_speech"
+    azure_speech_key: str = ""
+    azure_speech_region: str = "centralindia"
+    elevenlabs_api_key: str = ""
+    video_avatar_provider: str = "heygen"
+    heygen_api_key: str = ""
+    video_monthly_budget_inr: float = 3000.0
+    video_max_avatar_seconds_per_lesson: int = 90
+    video_work_dir: str = "/tmp/learnova-video-studio"
+    video_s3_prefix: str = "video-studio"
+    usd_to_inr_rate: float = 85.0
+
+    @field_validator("db_schema")
+    @classmethod
+    def validate_db_schema(cls, value: str):
+        if value and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value):
+            raise ValueError("DB_SCHEMA must be a valid SQL identifier")
+        return value
 
     @field_validator("jwt_secret_key")
     @classmethod

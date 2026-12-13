@@ -25,6 +25,17 @@ from app.models import (  # noqa: F401
     Track,
     User,
     UserRoadmap,
+    VideoAsset,
+    VideoGenerationJob,
+    VideoLanguageVersion,
+    VideoLearnerPlayback,
+    VideoOutput,
+    VideoProject,
+    VideoProviderUsage,
+    VideoReview,
+    VideoScript,
+    VideoTeacherProfile,
+    VideoVoiceProfile,
 )
 
 config = context.config

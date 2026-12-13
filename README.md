@@ -176,5 +176,6 @@ Complete infrastructure, containerization, Nginx TLS, S3 document storage, backu
 - **Docker & Compose**: [Dockerfile](Dockerfile), [compose.yaml](compose.yaml), [compose.staging.yaml](compose.staging.yaml), [compose.production.yaml](compose.production.yaml)
 - **Nginx & Scripts**: [nginx/](nginx), [scripts/deploy.sh](scripts/deploy.sh), [scripts/rollback.sh](scripts/rollback.sh), [scripts/backup-db.sh](scripts/backup-db.sh), [scripts/restore-db.sh](scripts/restore-db.sh), [scripts/health-check.sh](scripts/health-check.sh)
 - **Azure Pipelines**: [azure-pipelines.yml](azure-pipelines.yml) + [pipelines/](pipelines)
+- **K3s & Migrations**: [k8s/](k8s), [liquibase/](liquibase), [scripts/k3s-deploy.sh](scripts/k3s-deploy.sh), [K3s EC2 Deployment Guide](docs/K3S_EC2_DEPLOYMENT.md), [Liquibase Migrations](docs/LIQUIBASE_MIGRATIONS.md)
 - **Operational Docs**: [AWS EC2 Setup](docs/AWS_EC2_SETUP.md), [Azure DevOps CI/CD](docs/AZURE_DEVOPS_CICD.md), [Docker & Nginx Deployment](docs/DOCKER_DEPLOYMENT.md), [Security](docs/SECURITY.md), [Backup & Restore](docs/BACKUP_AND_RESTORE.md), [Environments](docs/ENVIRONMENTS.md), [Cost Estimate (INR)](docs/COST_ESTIMATE.md), [Production Runbook](docs/PRODUCTION_RUNBOOK.md)
 

@@ -162,3 +162,31 @@ def test_document_upload_validation_and_access_authorization(client, monkeypatch
     assert client.get(f"/api/v1/documents/{doc_id}/download-url", headers=alice_headers).status_code == 200
     assert client.get(f"/api/v1/documents/{doc_id}/download-url", headers=bob_headers).status_code == 403
     assert client.get(f"/api/v1/documents/{doc_id}/download-url", headers=admin_headers).status_code == 200
+
+
+def test_liquibase_changelogs_cover_all_sqlalchemy_tables():
+    from pathlib import Path
+
+    import yaml
+
+    import app.models  # noqa: F401
+    from app.db.base import Base
+
+    root = Path(__file__).resolve().parent.parent / "liquibase"
+    master = yaml.safe_load((root / "db.changelog-master.yaml").read_text(encoding="utf-8"))
+    included = [entry["include"]["file"] for entry in master["databaseChangeLog"] if "include" in entry]
+    assert len(included) == 6
+    assert included[0] == "changelogs/0000-create-schema.sql"
+
+    combined_sql = ""
+    for rel in included:
+        sql_text = (root / rel).read_text(encoding="utf-8")
+        assert sql_text.startswith("--liquibase formatted sql")
+        assert "--changeset learnova:" in sql_text
+        assert "--rollback" in sql_text
+        combined_sql += "\n" + sql_text
+
+    assert "CREATE SCHEMA IF NOT EXISTS ${dbSchema};" in combined_sql
+    for table_name in Base.metadata.tables:
+        assert f"CREATE TABLE IF NOT EXISTS ${{dbSchema}}.{table_name} " in combined_sql
+

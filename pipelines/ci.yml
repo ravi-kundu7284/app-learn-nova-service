@@ -56,7 +56,7 @@ stages:
               testRunTitle: 'Learnova API Tests'
 
       - job: DockerBuildAndScan
-        displayName: 'Docker Build, Trivy Scan & ECR Push'
+        displayName: 'Docker Build, Trivy Scan & Registry Push'
         dependsOn: QualityAndTests
         steps:
           - script: |
@@ -74,21 +74,35 @@ stages:
 
           - bash: |
               set -euo pipefail
-              if [ -z "${AWS_ECR_REGISTRY:-}" ] || [ -z "${AWS_REGION:-}" ]; then
-                echo "AWS_ECR_REGISTRY or AWS_REGION not configured; skipping push."
+              if [ -n "${AWS_ECR_REGISTRY:-}" ] && [ -n "${AWS_REGION:-}" ]; then
+                aws ecr get-login-password --region "${AWS_REGION}" \
+                  | docker login --username AWS --password-stdin "${AWS_ECR_REGISTRY}"
+                TARGET_IMAGE="${AWS_ECR_REGISTRY}/${{ parameters.imageName }}:${{ parameters.imageTag }}"
+              elif [ -n "${DOCKER_USERNAME:-}" ] && [ -n "${DOCKER_PASSWORD:-}" ]; then
+                REGISTRY_HOST="${DOCKER_REGISTRY:-docker.io}"
+                echo "${DOCKER_PASSWORD}" | docker login "${REGISTRY_HOST}" --username "${DOCKER_USERNAME}" --password-stdin
+                if [ "${REGISTRY_HOST}" = "docker.io" ]; then
+                  TARGET_IMAGE="${DOCKER_USERNAME}/${{ parameters.imageName }}:${{ parameters.imageTag }}"
+                else
+                  TARGET_IMAGE="${REGISTRY_HOST}/${DOCKER_USERNAME}/${{ parameters.imageName }}:${{ parameters.imageTag }}"
+                fi
+              else
+                echo "No registry credentials configured in Docker_Credentials; skipping push."
                 exit 0
               fi
-              aws ecr get-login-password --region "${AWS_REGION}" \
-                | docker login --username AWS --password-stdin "${AWS_ECR_REGISTRY}"
-              docker tag "${{ parameters.imageName }}:${{ parameters.imageTag }}" "${AWS_ECR_REGISTRY}/${{ parameters.imageName }}:${{ parameters.imageTag }}"
-              docker push "${AWS_ECR_REGISTRY}/${{ parameters.imageName }}:${{ parameters.imageTag }}"
-            displayName: 'Push immutable SHA image to AWS ECR'
+
+              docker tag "${{ parameters.imageName }}:${{ parameters.imageTag }}" "${TARGET_IMAGE}"
+              docker push "${TARGET_IMAGE}"
+              echo "##vso[task.setvariable variable=publishedImage;isOutput=true]${TARGET_IMAGE}"
+            name: pushStep
+            displayName: 'Publish FastAPI Docker image to Container Registry'
             condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
             env:
               AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
               AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
+              DOCKER_PASSWORD: $(DOCKER_PASSWORD)
 
-          - publish: $(System.DefaultWorkingDirectory)/scripts
-            artifact: deploy-scripts
-            displayName: 'Publish deployment scripts artifact'
+          - publish: $(System.DefaultWorkingDirectory)/k8s
+            artifact: k8s-manifests
+            displayName: 'Publish K3s manifests artifact'
             condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
